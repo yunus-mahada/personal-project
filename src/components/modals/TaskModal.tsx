@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X } from 'lucide-react';
 import { db } from '../../db';
 import type { Task, TaskPriority, TaskStatus, EisenhowerQuadrant, CalendarEvent, TaskCategory } from '../../types';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { cloudUpsertTask, cloudUpsertCalendarEvent, cloudDeleteCalendarEvent } from '../../lib/supabase';
+import { sortProjects } from '../../utils/projectOrder';
 
 interface TaskModalProps {
   isOpen: boolean;
@@ -20,7 +21,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   defaultProjectId,
   defaultDate
 }) => {
-  const projects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const rawProjects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const projects = useMemo(() => sortProjects(rawProjects), [rawProjects]);
 
   const todayIso = new Date().toISOString().split('T')[0];
 

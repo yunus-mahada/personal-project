@@ -31,6 +31,32 @@ export const supabase = createClient(
   isSupabaseConfigured() ? supabaseAnonKey : 'placeholder-key'
 );
 
+export const PROJECT_ORDER_STORAGE_KEY = 'mahada_project_order_map';
+
+let projectHasSortOrderColumn: boolean | null = null;
+
+function isMissingSortOrderColumnError(error: any): boolean {
+  const msg = String(error?.message || '').toLowerCase();
+  const code = String(error?.code || '');
+  return (
+    msg.includes('sort_order') ||
+    code === 'PGRST204' ||
+    code === '42703'
+  );
+}
+
+function readStoredProjectOrderMap(): Record<string, number> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(PROJECT_ORDER_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Tes koneksi ke Supabase
  */
@@ -99,7 +125,7 @@ export async function syncLocalToSupabase(): Promise<{ success: boolean; message
 
     // 2. Projects
     if (projects.length > 0) {
-      const dbProjects = projects.map(p => ({
+      const dbProjectsBase = projects.map(p => ({
         id: p.id,
         title: p.title,
         description: p.description,
@@ -112,8 +138,28 @@ export async function syncLocalToSupabase(): Promise<{ success: boolean; message
         created_at: p.createdAt,
         updated_at: p.updatedAt
       }));
-      const { error } = await supabase.from('projects').upsert(dbProjects);
-      if (error) throw new Error(`Projects sync error: ${error.message}`);
+
+      if (projectHasSortOrderColumn !== false) {
+        const dbProjectsWithOrder = projects.map((p, idx) => ({
+          ...dbProjectsBase[idx],
+          sort_order: typeof p.sortOrder === 'number' ? p.sortOrder : idx
+        }));
+        const { error } = await supabase.from('projects').upsert(dbProjectsWithOrder);
+        if (error) {
+          if (isMissingSortOrderColumnError(error)) {
+            projectHasSortOrderColumn = false;
+            const { error: retryErr } = await supabase.from('projects').upsert(dbProjectsBase);
+            if (retryErr) throw new Error(`Projects sync error: ${retryErr.message}`);
+          } else {
+            throw new Error(`Projects sync error: ${error.message}`);
+          }
+        } else {
+          projectHasSortOrderColumn = true;
+        }
+      } else {
+        const { error } = await supabase.from('projects').upsert(dbProjectsBase);
+        if (error) throw new Error(`Projects sync error: ${error.message}`);
+      }
     }
 
     // 3. Tasks
@@ -296,6 +342,8 @@ export async function syncSupabaseToLocal(): Promise<{ success: boolean; message
     if (projects) {
       const cloudIds = new Set(projects.map(p => p.id));
       const localProjects = await db.projects.toArray();
+      const localMap = new Map(localProjects.map(lp => [lp.id, lp]));
+      const storedOrderMap = readStoredProjectOrderMap();
       // Hapus data lokal yang sudah tidak ada di cloud (sudah dihapus)
       for (const lp of localProjects) {
         if (!cloudIds.has(lp.id)) {
@@ -303,6 +351,13 @@ export async function syncSupabaseToLocal(): Promise<{ success: boolean; message
         }
       }
       for (const p of projects) {
+        const localExisting = localMap.get(p.id);
+        const resolvedSortOrder =
+          typeof p.sort_order === 'number'
+            ? p.sort_order
+            : (typeof localExisting?.sortOrder === 'number'
+                ? localExisting.sortOrder
+                : storedOrderMap[p.id]);
         await db.projects.put({
           id: p.id,
           title: p.title,
@@ -313,6 +368,7 @@ export async function syncSupabaseToLocal(): Promise<{ success: boolean; message
           dueDate: p.due_date,
           category: p.category,
           tags: Array.isArray(p.tags) ? p.tags : [],
+          sortOrder: resolvedSortOrder,
           createdAt: p.created_at,
           updatedAt: p.updated_at
         });
@@ -455,7 +511,7 @@ export async function cloudUpsertProject(project: Project): Promise<void> {
   if (!isSupabaseConfigured()) {
     throw new Error('Kredensial Supabase belum terkonfigurasi pada .env');
   }
-  const { error } = await supabase.from('projects').upsert({
+  const basePayload = {
     id: project.id,
     title: project.title,
     description: project.description,
@@ -467,11 +523,66 @@ export async function cloudUpsertProject(project: Project): Promise<void> {
     tags: project.tags,
     created_at: project.createdAt,
     updated_at: project.updatedAt
-  });
+  };
+
+  if (projectHasSortOrderColumn !== false) {
+    const { error } = await supabase.from('projects').upsert({
+      ...basePayload,
+      sort_order: typeof project.sortOrder === 'number' ? project.sortOrder : 0
+    });
+    if (error) {
+      if (isMissingSortOrderColumnError(error)) {
+        projectHasSortOrderColumn = false;
+        const { error: retryErr } = await supabase.from('projects').upsert(basePayload);
+        if (retryErr) {
+          console.error('[Supabase Error] Gagal menyimpan Project ke Cloud:', retryErr);
+          throw new Error(`Gagal menyimpan Proyek ke Supabase: ${retryErr.message}`);
+        }
+        return;
+      }
+      console.error('[Supabase Error] Gagal menyimpan Project ke Cloud:', error);
+      throw new Error(`Gagal menyimpan Proyek ke Supabase: ${error.message}`);
+    }
+    projectHasSortOrderColumn = true;
+    return;
+  }
+
+  const { error } = await supabase.from('projects').upsert(basePayload);
   if (error) {
     console.error('[Supabase Error] Gagal menyimpan Project ke Cloud:', error);
     throw new Error(`Gagal menyimpan Proyek ke Supabase: ${error.message}`);
   }
+}
+
+export async function cloudUpdateProjectOrders(projects: Project[]): Promise<void> {
+  if (!isSupabaseConfigured() || projects.length === 0 || projectHasSortOrderColumn === false) {
+    return;
+  }
+  const payload = projects.map((p, idx) => ({
+    id: p.id,
+    title: p.title,
+    description: p.description,
+    status: p.status,
+    priority: p.priority,
+    start_date: p.startDate,
+    due_date: p.dueDate,
+    category: p.category,
+    tags: p.tags,
+    sort_order: typeof p.sortOrder === 'number' ? p.sortOrder : idx,
+    created_at: p.createdAt,
+    updated_at: p.updatedAt
+  }));
+
+  const { error } = await supabase.from('projects').upsert(payload);
+  if (error) {
+    if (isMissingSortOrderColumnError(error)) {
+      projectHasSortOrderColumn = false;
+      return;
+    }
+    console.warn('[Supabase Warning] Gagal menyinkronkan urutan proyek ke Cloud:', error.message);
+    return;
+  }
+  projectHasSortOrderColumn = true;
 }
 
 export async function cloudDeleteProject(projectId: string): Promise<void> {

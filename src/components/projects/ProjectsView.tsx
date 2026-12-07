@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { 
   FolderKanban, 
   Plus, 
@@ -14,7 +14,10 @@ import {
   Circle,
   CheckCircle2,
   Search,
-  Check
+  Check,
+  GripVertical,
+  ChevronUp,
+  ChevronDown
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import confetti from 'canvas-confetti';
@@ -28,6 +31,7 @@ import {
 } from '../../utils/formatters';
 import { cloudUpsertProject, cloudDeleteProject, cloudUpsertTask, cloudDeleteTask, cloudDeleteCalendarEvent } from '../../lib/supabase';
 import { toggleTaskCompletion } from '../../utils/taskSync';
+import { sortProjects, moveProjectInOrder, stepProjectOrder } from '../../utils/projectOrder';
 
 interface ProjectsViewProps {
   onOpenProjectModal: (proj?: Project) => void;
@@ -52,7 +56,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   // Inline delete confirmation state
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  const projects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  // Drag & Drop reordering state
+  const [dragReadyId, setDragReadyId] = useState<string | null>(null);
+  const [draggedProjectId, setDraggedProjectId] = useState<string | null>(null);
+  const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
+
+  const rawProjects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const projects = useMemo(() => sortProjects(rawProjects), [rawProjects]);
   const tasks = useLiveQuery(() => db.tasks.toArray()) ?? [];
   const settings = useLiveQuery(() => db.settings.get('user_default'));
 
@@ -210,6 +220,49 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       console.error('Gagal memperbarui status tugas di Supabase:', err);
       alert(`Gagal menyimpan perubahan status tugas ke Supabase: ${err.message || 'Cek koneksi internet'}`);
     }
+  };
+
+  const handleStepOrder = async (projectId: string, direction: 'up' | 'down') => {
+    try {
+      await stepProjectOrder(projects, filteredProjects, projectId, direction);
+    } catch (err) {
+      console.error('Gagal mengubah urutan proyek:', err);
+    }
+  };
+
+  const handleDragStartProject = (e: React.DragEvent, projectId: string) => {
+    setDraggedProjectId(projectId);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', projectId);
+  };
+
+  const handleDragOverProject = (e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    if (dragOverProjectId !== targetId) {
+      setDragOverProjectId(targetId);
+    }
+  };
+
+  const handleDropProject = async (e: React.DragEvent, targetId: string) => {
+    e.preventDefault();
+    const sourceId = draggedProjectId || e.dataTransfer.getData('text/plain');
+    setDraggedProjectId(null);
+    setDragOverProjectId(null);
+    setDragReadyId(null);
+    if (sourceId && sourceId !== targetId) {
+      try {
+        await moveProjectInOrder(projects, sourceId, targetId);
+      } catch (err) {
+        console.error('Gagal memindahkan urutan proyek:', err);
+      }
+    }
+  };
+
+  const handleDragEndProject = () => {
+    setDraggedProjectId(null);
+    setDragOverProjectId(null);
+    setDragReadyId(null);
   };
 
   return (
@@ -381,6 +434,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="border-b border-[#262b34] bg-[#14161a] text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">
+                  <th className="py-3 px-3 w-[88px] text-center">Urutan</th>
                   <th className="py-3 px-4 min-w-[220px]">Nama Proyek</th>
                   <th className="py-3 px-3 min-w-[170px]">Kategori Bisnis</th>
                   <th className="py-3 px-3 min-w-[170px]">Status (Otomatis)</th>
@@ -391,17 +445,64 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#222731] text-xs">
-                {filteredProjects.map((p) => {
+                {filteredProjects.map((p, idx) => {
                   const pTasks = tasks.filter(t => t.projectId === p.id);
                   const doneCount = pTasks.filter(t => t.isCompleted).length;
                   const pPercent = pTasks.length > 0 ? Math.round((doneCount / pTasks.length) * 100) : 0;
                   const isDeleting = confirmDeleteId === p.id;
+                  const globalIdx = projects.findIndex(item => item.id === p.id);
+                  const isDragging = draggedProjectId === p.id;
+                  const isDragOver = dragOverProjectId === p.id && draggedProjectId !== p.id;
 
                   return (
                     <tr 
                       key={p.id}
-                      className="hover:bg-[#1f232b]/80 transition group"
+                      draggable={dragReadyId === p.id}
+                      onDragStart={(e) => handleDragStartProject(e, p.id)}
+                      onDragOver={(e) => handleDragOverProject(e, p.id)}
+                      onDrop={(e) => handleDropProject(e, p.id)}
+                      onDragEnd={handleDragEndProject}
+                      className={`hover:bg-[#1f232b]/80 transition group ${
+                        isDragging ? 'opacity-40 bg-blue-950/20' : ''
+                      } ${isDragOver ? 'ring-2 ring-inset ring-blue-500/80 bg-blue-950/25' : ''}`}
                     >
+                      {/* 0. Urutan (Drag & Drop + Up/Down) */}
+                      <td className="py-3.5 px-2.5">
+                        <div className="flex items-center justify-center gap-1">
+                          <span
+                            onMouseDown={() => setDragReadyId(p.id)}
+                            onMouseUp={() => setDragReadyId(null)}
+                            className="p-1 text-zinc-500 hover:text-zinc-200 cursor-grab active:cursor-grabbing rounded hover:bg-[#222731] transition"
+                            title="Seret untuk menyusun urutan proyek"
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                          <span className="text-[11px] font-semibold tabular-nums text-zinc-400 w-4 text-center">
+                            {globalIdx + 1}
+                          </span>
+                          <div className="flex flex-col">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => handleStepOrder(p.id, 'up')}
+                              className="p-0.5 text-zinc-500 hover:text-blue-400 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition"
+                              title="Geser proyek ke atas"
+                            >
+                              <ChevronUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === filteredProjects.length - 1}
+                              onClick={() => handleStepOrder(p.id, 'down')}
+                              className="p-0.5 text-zinc-500 hover:text-blue-400 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer transition"
+                              title="Geser proyek ke bawah"
+                            >
+                              <ChevronDown className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      </td>
+
                       {/* 1. Nama Proyek */}
                       <td className="py-3.5 px-4">
                         <div className="min-w-0">
@@ -582,22 +683,70 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       ) : (
         /* Grid Card View */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredProjects.map((project) => {
+          {filteredProjects.map((project, idx) => {
             const projectTasks = tasks.filter(t => t.projectId === project.id);
             const completedCount = projectTasks.filter(t => t.isCompleted).length;
             const progressPercent = projectTasks.length > 0 ? Math.round((completedCount / projectTasks.length) * 100) : 0;
+            const globalIdx = projects.findIndex(item => item.id === project.id);
+            const isDragging = draggedProjectId === project.id;
+            const isDragOver = dragOverProjectId === project.id && draggedProjectId !== project.id;
 
             return (
               <div
                 key={project.id}
+                draggable={dragReadyId === project.id}
+                onDragStart={(e) => handleDragStartProject(e, project.id)}
+                onDragOver={(e) => handleDragOverProject(e, project.id)}
+                onDrop={(e) => handleDropProject(e, project.id)}
+                onDragEnd={handleDragEndProject}
                 onClick={() => setActiveProjectDetail(project)}
-                className="p-5 rounded-2xl bg-[#181b20] border border-[#262b34] hover:border-zinc-700 transition cursor-pointer flex flex-col justify-between group shadow-xs"
+                className={`p-5 rounded-2xl bg-[#181b20] border border-[#262b34] hover:border-zinc-700 transition cursor-pointer flex flex-col justify-between group shadow-xs ${
+                  isDragging ? 'opacity-40' : ''
+                } ${isDragOver ? 'ring-2 ring-blue-500/80 border-blue-500' : ''}`}
               >
                 <div>
                   {/* Top unboxed metadata */}
                   <div className="flex items-center justify-between text-xs text-zinc-400 pb-3 border-b border-[#262b34]">
-                    <span className="font-medium text-zinc-300">{project.category}</span>
-                    <span
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        onMouseDown={(e) => {
+                          e.stopPropagation();
+                          setDragReadyId(project.id);
+                        }}
+                        onMouseUp={() => setDragReadyId(null)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="p-0.5 text-zinc-500 hover:text-zinc-200 cursor-grab active:cursor-grabbing rounded hover:bg-[#222731]"
+                        title="Seret untuk menyusun urutan proyek"
+                      >
+                        <GripVertical className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-[10px] font-bold tabular-nums px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-300">
+                        #{globalIdx + 1}
+                      </span>
+                      <span className="font-medium text-zinc-300 truncate">{project.category}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => handleStepOrder(project.id, 'up')}
+                          className="p-0.5 text-zinc-500 hover:text-blue-400 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer rounded hover:bg-[#222731]"
+                          title="Geser ke urutan sebelumnya"
+                        >
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === filteredProjects.length - 1}
+                          onClick={() => handleStepOrder(project.id, 'down')}
+                          className="p-0.5 text-zinc-500 hover:text-blue-400 disabled:opacity-25 disabled:cursor-not-allowed cursor-pointer rounded hover:bg-[#222731]"
+                          title="Geser ke urutan berikutnya"
+                        >
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <span
                       className={`inline-flex items-center gap-1 text-xs font-medium rounded px-2 py-0.5 border ${
                         project.status === 'completed'
                           ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
@@ -623,6 +772,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         : project.status === 'review' ? 'Dalam Tinjauan'
                         : 'Ditunda'}
                     </span>
+                    </div>
                   </div>
 
                   <h3 className="text-sm font-semibold text-white mt-3 group-hover:text-blue-400 transition">

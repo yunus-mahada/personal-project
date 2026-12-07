@@ -31,6 +31,7 @@ import {
 } from '../../utils/formatters';
 import { cloudUpsertTask, cloudDeleteTask, cloudDeleteCalendarEvent } from '../../lib/supabase';
 import { toggleTaskCompletion, updateTaskStatus } from '../../utils/taskSync';
+import { sortProjects } from '../../utils/projectOrder';
 
 interface TasksViewProps {
   onOpenTaskModal: (task?: Task) => void;
@@ -51,7 +52,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [quickCategory, setQuickCategory] = useState<TaskCategory>('Tugas');
 
   const tasks = useLiveQuery(() => db.tasks.toArray()) ?? [];
-  const projects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const rawProjects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const projects = useMemo(() => sortProjects(rawProjects), [rawProjects]);
 
   // Filter tasks
   const filteredTasks = tasks.filter(t => {

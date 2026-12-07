@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X } from 'lucide-react';
 import { db } from '../../db';
 import type { CalendarEvent, CalendarEventCategory } from '../../types';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { cloudUpsertCalendarEvent } from '../../lib/supabase';
+import { sortProjects } from '../../utils/projectOrder';
 
 interface EventModalProps {
   isOpen: boolean;
@@ -20,7 +21,8 @@ export const EventModal: React.FC<EventModalProps> = ({
   defaultDate,
   defaultTime
 }) => {
-  const projects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const rawProjects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const projects = useMemo(() => sortProjects(rawProjects), [rawProjects]);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');

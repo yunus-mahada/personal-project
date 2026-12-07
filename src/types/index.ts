@@ -19,6 +19,7 @@ export interface Project {
   spent?: number;
   category: string;
   tags: string[];
+  sortOrder?: number;
   createdAt: string;
   updatedAt: string;
 }

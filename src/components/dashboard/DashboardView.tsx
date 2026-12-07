@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { 
   FolderKanban, 
   CheckSquare, 
@@ -47,6 +47,7 @@ import {
   formatCustomDaysLabel 
 } from '../../utils/routineUtils';
 import { toggleTaskCompletion, toggleEventCompletion } from '../../utils/taskSync';
+import { sortProjects } from '../../utils/projectOrder';
 import { cloudUpsertRoutine, cloudUpsertTask } from '../../lib/supabase';
 
 interface DashboardViewProps {
@@ -76,7 +77,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [projectSearchQuery, setProjectSearchQuery] = useState('');
 
   const settings = useLiveQuery(() => db.settings.get('user_default'));
-  const projects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const rawProjects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const projects = useMemo(() => sortProjects(rawProjects), [rawProjects]);
   const tasks = useLiveQuery(() => db.tasks.toArray()) ?? [];
   const calendarEvents = useLiveQuery(() => db.calendarEvents.toArray()) ?? [];
   const routines = useLiveQuery(() => db.routines.toArray()) ?? [];

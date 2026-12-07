@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { X, Tag } from 'lucide-react';
 import { db } from '../../db';
 import { cloudUpsertProject } from '../../lib/supabase';
+import { getNextProjectSortOrder } from '../../utils/projectOrder';
 import type { Project, ProjectPriority, ProjectStatus } from '../../types';
 import { DEFAULT_GOAL_CATEGORIES } from '../../types';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -67,6 +68,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       .filter(Boolean);
 
     const nowIso = new Date().toISOString();
+    const existingProjects = projectToEdit ? [] : await db.projects.toArray();
     const projData: Project = {
       id: projectToEdit?.id || `proj-${Date.now()}`,
       title: title.trim(),
@@ -77,6 +79,9 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       dueDate,
       category: category.trim() || availableCategories[0] || 'Operasional',
       tags,
+      sortOrder: typeof projectToEdit?.sortOrder === 'number'
+        ? projectToEdit.sortOrder
+        : getNextProjectSortOrder(existingProjects),
       createdAt: projectToEdit?.createdAt || nowIso,
       updatedAt: nowIso
     };

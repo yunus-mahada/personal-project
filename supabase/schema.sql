@@ -40,6 +40,7 @@ CREATE TABLE public.projects (
     due_date TEXT,
     category TEXT DEFAULT 'Umum',
     tags JSONB DEFAULT '[]'::jsonb,
+    sort_order INTEGER DEFAULT 0,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT timezone('utc'::text, now()) NOT NULL
 );

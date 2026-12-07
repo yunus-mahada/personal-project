@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Pin } from 'lucide-react';
 import { db } from '../../db';
 import type { Note, NoteCategory } from '../../types';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { cloudUpsertNote } from '../../lib/supabase';
+import { sortProjects } from '../../utils/projectOrder';
 
 interface NoteModalProps {
   isOpen: boolean;
@@ -18,7 +19,8 @@ export const NoteModal: React.FC<NoteModalProps> = ({
   noteToEdit,
   defaultProjectId
 }) => {
-  const projects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const rawProjects = useLiveQuery(() => db.projects.toArray()) ?? [];
+  const projects = useMemo(() => sortProjects(rawProjects), [rawProjects]);
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
